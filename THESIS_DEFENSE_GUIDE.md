@@ -154,7 +154,7 @@ This is a web system and does not require specialized client hardware such as a 
 | Component | Evidence in the project | Defense wording |
 |---|---|---|
 | Client device | Responsive browser-based React site | “Users need a modern browser and network access; no special client device is required.” |
-| Local API runtime | Node.js; README recommends Node.js 22 LTS for local setup | “The backend runs as a Node.js process.” |
+| Local API runtime | Node.js 26; the project enforces Node 26 in its package configuration | “The backend runs as a Node.js process.” |
 | Local database | SQL Server 2022 Developer or Express is documented for local setup | “SQL Server is the relational database used by the application.” |
 | Frontend deployment | Vercel static site in deployment documentation | “The built frontend is hosted separately as a static site.” |
 | API deployment | Persistent Node.js web service on Render in deployment documentation | “The API is a persistent service rather than a static frontend.” |

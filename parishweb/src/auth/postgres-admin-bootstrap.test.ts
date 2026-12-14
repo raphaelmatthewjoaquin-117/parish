@@ -6,7 +6,8 @@ import {
 
 function createTransactionPool(responses: Array<{ rows: Record<string, unknown>[] } | Error>) {
   const client = {
-    query: vi.fn(async (..._args: unknown[]) => {
+    query: vi.fn(async (...args: unknown[]) => {
+      void args;
       const response = responses.shift();
       if (response instanceof Error) throw response;
       return response || { rows: [] };

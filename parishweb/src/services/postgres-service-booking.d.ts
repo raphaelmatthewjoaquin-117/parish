@@ -12,6 +12,7 @@ interface BookingDocument {
 
 interface ServiceBooking {
   serviceId: number;
+  serviceName?: string;
   scheduledDate: string;
   scheduledTime: string;
   notes: string | null;
@@ -22,8 +23,10 @@ interface ServiceBooking {
   address: string | null;
   documents: BookingDocument[];
   verificationToken: string;
+  details?: Record<string, unknown>;
 }
 
+export class ServiceBookingConflictError extends Error {}
 export function createPostgresServiceBooking(pool: PostgresTransactionalPool, booking: ServiceBooking): Promise<number>;
 export function savePostgresSacramentDetails(
   pool: PostgresQueryClient,

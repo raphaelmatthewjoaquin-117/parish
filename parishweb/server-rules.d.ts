@@ -11,6 +11,12 @@ export interface ServicePolicyResult {
 }
 
 export function officeHourSlotTimes(date: string): string[];
+export function baptismSlotStatus(
+  requestedType: string,
+  existingTypes: Array<string | undefined>,
+): { available: boolean; reason: 'invalid' | 'mode' | 'capacity' | null };
+export const MASS_INTENTION_SLOT_TIMES: string[];
+export function isMassIntentionSlot(time: string): boolean;
 export function normalizeBlockedSlotInput(input: unknown): {
   date: string;
   time: string | null;

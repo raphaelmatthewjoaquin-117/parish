@@ -15,7 +15,7 @@ describe('ServicePage document uploads', () => {
       else if (url.endsWith('/api/site-content/services')) {
         body = { content: { '1': { description: 'Baptism details from CMS', backgroundImage: '/uploads/baptism.jpg' } } }
       }
-      else if (url.endsWith('/api/services/1/slots')) {
+      else if (url.includes('/api/services/1/slots')) {
         body = { slots: [{ date: '2026-11-07', time: '09:00', available: true }] }
       } else if (url.endsWith('/api/services/1/fields')) {
         body = { fields: [
@@ -41,6 +41,7 @@ describe('ServicePage document uploads', () => {
 
     const birthCertificate = await screen.findByLabelText(/Birth certificate/)
     const permissionLetter = await screen.findByLabelText(/Letter of permission/)
+    await user.selectOptions(screen.getByLabelText('Baptism type'), 'Private')
     expect(birthCertificate).toHaveProperty('required', true)
     expect(permissionLetter).toHaveProperty('required', false)
 
@@ -87,7 +88,7 @@ describe('ServicePage document uploads', () => {
       return Promise.resolve(new Response(JSON.stringify(
         String(input).endsWith('/api/services') ? [{ id: 1, name: 'Baptism' }]
           : String(input).endsWith('/api/site-content/services') ? { content: {} }
-            : String(input).endsWith('/api/services/1/slots') ? { slots: [{ date: '2026-11-07', time: '09:00', available: true }] }
+            : String(input).includes('/api/services/1/slots') ? { slots: [{ date: '2026-11-07', time: '09:00', available: true }] }
               : String(input).endsWith('/api/services/1/fields') ? { fields: [] }
                 : {}
       ), { status: 200, headers: { 'Content-Type': 'application/json' } }))
@@ -95,6 +96,7 @@ describe('ServicePage document uploads', () => {
 
     const user = userEvent.setup()
     render(<ServicePage />)
+    await user.selectOptions(await screen.findByLabelText('Baptism type'), 'Private')
     await user.type(await screen.findByLabelText('First name'), 'Maria')
     await user.type(screen.getByLabelText('Last name'), 'Santos')
     await user.type(screen.getByLabelText('Email'), 'maria@example.com')
@@ -124,7 +126,7 @@ describe('ServicePage document uploads', () => {
       }
       const body = url.endsWith('/api/services') ? [{ id: 1, name: 'Baptism' }]
         : url.endsWith('/api/site-content/services') ? { content: {} }
-          : url.endsWith('/api/services/1/slots') ? { slots: [{ date: '2026-11-07', time: '09:00', available: true }] }
+          : url.includes('/api/services/1/slots') ? { slots: [{ date: '2026-11-07', time: '09:00', available: true }] }
             : url.endsWith('/api/services/1/fields') ? { fields: [] }
               : {}
       return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -132,6 +134,7 @@ describe('ServicePage document uploads', () => {
 
     const user = userEvent.setup()
     render(<ServicePage />)
+    await user.selectOptions(await screen.findByLabelText('Baptism type'), 'Private')
     const firstName = await screen.findByLabelText('First name') as HTMLInputElement
     await user.type(firstName, 'Maria')
     await user.type(screen.getByLabelText('Last name'), 'Santos')
@@ -152,5 +155,63 @@ describe('ServicePage document uploads', () => {
     expect(await screen.findByText('Baptism details from CMS')).toBeTruthy()
     const serviceDetail = screen.getByRole('heading', { name: 'Baptism' }).closest('.service-detail')
     expect(serviceDetail?.getAttribute('style')).toContain('baptism.jpg')
+  })
+
+  it('reloads Baptism availability for Common and submits the selected type', async () => {
+    fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      let body: unknown = {}
+      if (url.endsWith('/api/services')) body = [{ id: 1, name: 'Baptism' }]
+      else if (url.endsWith('/api/site-content/services')) body = { content: {} }
+      else if (url.includes('/api/services/1/slots')) {
+        body = {
+          slots: url.includes('baptismType=Common')
+            ? [{ date: '2026-11-07', time: '09:00', available: true }]
+            : [],
+        }
+      } else if (url.endsWith('/api/services/1/fields')) {
+        body = {
+          fields: [{
+            key: 'baptismType',
+            label: 'Baptism type',
+            type: 'select',
+            options: ['Private', 'Common'],
+            required: true,
+          }],
+        }
+      } else if (url.endsWith('/api/service-requests') && init?.method === 'POST') {
+        body = { requestId: 42, status: 'PendingVerification' }
+      }
+      return new Response(JSON.stringify(body), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    })
+
+    const user = userEvent.setup()
+    render(<ServicePage />)
+
+    const baptismType = await screen.findByLabelText('Baptism type')
+    await user.selectOptions(baptismType, 'Common')
+
+    await waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) =>
+        String(url).includes('/api/services/1/slots?baptismType=Common')
+      )).toBe(true)
+    })
+
+    await user.type(screen.getByLabelText('First name'), 'Maria')
+    await user.type(screen.getByLabelText('Last name'), 'Santos')
+    await user.type(screen.getByLabelText('Email'), 'maria@example.com')
+    await user.type(screen.getByLabelText('Phone'), '09123456789')
+    await user.click(await screen.findByRole('button', { name: /Choose this time/ }))
+    await user.click(screen.getByRole('button', { name: 'Book appointment' }))
+
+    await screen.findByRole('dialog')
+    const submission = fetchMock.mock.calls.find(([url, init]) =>
+      String(url).endsWith('/api/service-requests') && init?.method === 'POST'
+    )
+    const formData = submission?.[1]?.body as FormData
+    expect(formData.get('details')).toBe(JSON.stringify({ baptismType: 'Common' }))
   })
 })

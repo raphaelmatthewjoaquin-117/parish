@@ -37,6 +37,40 @@ export function officeHourSlotTimes(date) {
   return [];
 }
 
+/** Baptism capacity: Private and Common modes cannot mix at the same time. */
+export function baptismSlotStatus(requestedType, existingTypes) {
+  const normalizeType = value => {
+    const normalized = String(value || '').trim().toLowerCase();
+    if (normalized === 'private') return 'Private';
+    if (normalized === 'common') return 'Common';
+    return null;
+  };
+  const requested = normalizeType(requestedType);
+  if (!requested) return { available: false, reason: 'invalid' };
+
+  const existing = (existingTypes || []).map(type => normalizeType(type) || 'Private');
+  if (existing.some(type => type !== existing[0])) {
+    return { available: false, reason: 'mode' };
+  }
+  if (existing.length > 0 && existing[0] !== requested) {
+    return { available: false, reason: 'mode' };
+  }
+  if (requested === 'Private' && existing.length >= 1) {
+    return { available: false, reason: 'capacity' };
+  }
+  if (requested === 'Common' && existing.length >= 3) {
+    return { available: false, reason: 'capacity' };
+  }
+  return { available: true, reason: null };
+}
+
+/** Two published Mass Intention slots shared by the API and admin UI. */
+export const MASS_INTENTION_SLOT_TIMES = ['09:00', '10:00'];
+
+export function isMassIntentionSlot(time) {
+  return MASS_INTENTION_SLOT_TIMES.includes(String(time || ''));
+}
+
 /** Normalize and validate an admin block before it reaches SQL. */
 export function normalizeBlockedSlotInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;

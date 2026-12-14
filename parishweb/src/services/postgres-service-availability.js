@@ -5,14 +5,17 @@ export async function getPostgresServiceAvailability(pool, serviceId) {
     WHERE "ServiceId" = $1
   `, [serviceId]);
   const bookingResult = await pool.query(`
-    SELECT to_char("ScheduledDate", 'YYYY-MM-DD') AS date,
-      to_char("ScheduledTime", 'HH24:MI') AS time,
-      COUNT(*) OVER (PARTITION BY "ScheduledDate") AS total
-    FROM "public"."ServiceRequest"
-    WHERE "ServiceId" = $1
-      AND "ScheduledDate" IS NOT NULL
-      AND "ScheduledTime" IS NOT NULL
-      AND "Status" IN ('PendingVerification', 'PendingReview', 'Confirmed')
+    SELECT to_char(request."ScheduledDate", 'YYYY-MM-DD') AS date,
+      to_char(request."ScheduledTime", 'HH24:MI') AS time,
+      COALESCE(baptism."ExtraFieldsJson"::jsonb ->> 'baptismType', 'Private') AS "baptismType",
+      COUNT(*) OVER (PARTITION BY request."ScheduledDate") AS total
+    FROM "public"."ServiceRequest" AS request
+    LEFT JOIN "public"."BaptismRequestDetail" AS baptism
+      ON baptism."ServiceRequestId" = request."ServiceRequestId"
+    WHERE request."ServiceId" = $1
+      AND request."ScheduledDate" IS NOT NULL
+      AND request."ScheduledTime" IS NOT NULL
+      AND request."Status" IN ('PendingVerification', 'PendingReview', 'Confirmed')
   `, [serviceId]);
   const blockResult = await pool.query(`
     SELECT to_char("BlockDate", 'YYYY-MM-DD') AS "blockDate",

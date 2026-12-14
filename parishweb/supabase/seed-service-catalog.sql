@@ -52,6 +52,20 @@ WHERE service."IsActive" = TRUE
       AND existing."FieldKey" = field_seed."FieldKey"
   );
 
+INSERT INTO "public"."ServiceFieldDefinition"
+  ("ServiceId", "FieldKey", "Label", "FieldType", "OptionsJson",
+   "IsRequired", "SortOrder", "IsActive", "CreatedAt")
+SELECT service."ServiceId", 'baptismType', 'Baptism type', 'select',
+  '["Private","Common"]', TRUE, 1, TRUE, timezone('UTC', now())
+FROM "public"."Service" AS service
+WHERE lower(btrim(service."Name")) = 'baptism'
+  AND NOT EXISTS (
+    SELECT 1
+    FROM "public"."ServiceFieldDefinition" AS existing
+    WHERE existing."ServiceId" = service."ServiceId"
+      AND existing."FieldKey" = 'baptismType'
+  );
+
 COMMIT;
 
 SELECT "ServiceId", "Name", "Description", "IsActive"

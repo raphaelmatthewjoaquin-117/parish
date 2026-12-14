@@ -1,3 +1,12 @@
+import { baptismSlotStatus } from '../../server-rules.js';
+
+export class ServiceBookingConflictError extends Error {
+  constructor(message) {
+    super(message);
+    this.name = 'ServiceBookingConflictError';
+  }
+}
+
 async function withTransaction(pool, operation) {
   const client = await pool.connect();
   try {
@@ -11,6 +20,7 @@ async function withTransaction(pool, operation) {
     } catch (rollbackError) {
       throw new AggregateError([error, rollbackError], 'PostgreSQL booking transaction and rollback failed.');
     }
+
     throw error;
   } finally {
     client.release();
@@ -65,6 +75,28 @@ export async function savePostgresSacramentDetails(pool, serviceName, requestId,
 
 export function createPostgresServiceBooking(pool, booking) {
   return withTransaction(pool, async client => {
+    if (booking.serviceName === 'Baptism') {
+      const lockKey = `baptism:${booking.serviceId}:${booking.scheduledDate}:${booking.scheduledTime}`;
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [lockKey]);
+      const existing = await client.query(`
+        SELECT COALESCE(baptism."ExtraFieldsJson"::jsonb ->> 'baptismType', 'Private') AS "baptismType"
+        FROM "public"."ServiceRequest" AS request
+        LEFT JOIN "public"."BaptismRequestDetail" AS baptism
+          ON baptism."ServiceRequestId" = request."ServiceRequestId"
+        WHERE request."ServiceId" = $1
+          AND request."ScheduledDate" = $2
+          AND request."ScheduledTime" = $3
+          AND request."Status" IN ('PendingVerification', 'PendingReview', 'Confirmed')
+      `, [booking.serviceId, booking.scheduledDate, booking.scheduledTime]);
+      const status = baptismSlotStatus(
+        booking.details?.baptismType,
+        existing.rows.map(row => row.baptismType),
+      );
+      if (!status.available) {
+        throw new ServiceBookingConflictError('Baptism slot is unavailable for that type.');
+      }
+    }
+
     let parishioner = await client.query(`
       SELECT "ParishionerId" AS id
       FROM "public"."Parishioners"
@@ -121,6 +153,10 @@ export function createPostgresServiceBooking(pool, booking) {
       booking.address || null,
     ]);
     const requestId = insertedRequest.rows[0].id;
+
+    if (booking.serviceName && booking.details) {
+      await savePostgresSacramentDetails(client, booking.serviceName, requestId, booking.details);
+    }
 
     for (const document of booking.documents) {
       await client.query(`

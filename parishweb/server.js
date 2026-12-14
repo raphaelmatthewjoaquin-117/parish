@@ -13,6 +13,8 @@ import multer from 'multer';
 import {
   servicePolicy,
   officeHourSlotTimes,
+  baptismSlotStatus,
+  isMassIntentionSlot,
   findScheduleConflict,
   findIntentionConflict,
   isNoShowEligible,
@@ -156,7 +158,7 @@ import { getPostgresServiceAvailability } from './src/services/postgres-service-
 import {
   createPostgresServiceVerificationToken,
   createPostgresServiceBooking,
-  savePostgresSacramentDetails,
+  ServiceBookingConflictError,
   verifyPostgresServiceBookingToken,
 } from './src/services/postgres-service-booking.js';
 import { cleanupPostgresServiceRequests } from './src/services/postgres-service-cleanup.js';
@@ -1528,6 +1530,7 @@ app.get('/api/services/:serviceId/slots', async (req, res) => {
   const requestedDate = new Date(startDate);
 
   let bookedSet = new Set();
+  let baptismBookings = [];
   let quotaFullDates = new Set();
   let blocks = [];
   let policy = { name: '' };
@@ -1539,6 +1542,7 @@ app.get('/api/services/:serviceId/slots', async (req, res) => {
       if (postgresServicesEnabled) {
         const availability = await getPostgresServiceAvailability(getPostgresPool(), numericServiceId);
         policy = { name: availability.name, ...servicePolicy(availability.name, requestedDate.toISOString().slice(0, 10)) };
+        baptismBookings = availability.bookings;
         if (policy.quota) {
           quotaFullDates = new Set(availability.bookings
             .filter(row => row.total >= policy.quota)
@@ -1600,7 +1604,27 @@ app.get('/api/services/:serviceId/slots', async (req, res) => {
           const key = `${isoDate}|${time}`;
           const quotaFull = quotaFullDates.has(isoDate);
           const block = blocks.find(b => b.blockDate === isoDate && (!b.BlockTime || b.BlockTime === time));
-          slots.push({ date: isoDate, time, available: policyForDate.allowed && !quotaFull && !block && !bookedSet.has(key), restricted: !policyForDate.allowed || quotaFull || !!block, message: policyForDate.message || (quotaFull ? `Daily booking limit reached for ${policy.quotaLabel}.` : block ? blockedMessage(block) : undefined) });
+          const isBaptism = policy.name.toLowerCase().includes('baptism');
+          const baptismType = String(req.query.baptismType || 'Private');
+          const existingBaptismTypes = isBaptism
+            ? baptismBookings
+              .filter(item => item.date === isoDate && item.time === time)
+              .map(item => item.baptismType)
+            : [];
+          const baptismStatus = isBaptism
+            ? baptismSlotStatus(baptismType, existingBaptismTypes)
+            : { available: !bookedSet.has(key), reason: null };
+          const unavailable = !policyForDate.allowed || quotaFull || !!block || !baptismStatus.available;
+          const message = policyForDate.message
+            || (quotaFull ? `Daily booking limit reached for ${policy.quotaLabel}.` : block ? blockedMessage(block) : undefined)
+            || (isBaptism && !baptismStatus.available ? 'No Baptism slots remain for that type.' : undefined);
+          slots.push({
+            date: isoDate,
+            time,
+            available: !unavailable,
+            restricted: unavailable,
+            message,
+          });
         });
         weekdayCount += 1;
       }
@@ -1776,6 +1800,10 @@ app.post('/api/service-requests', (req, res, next) => {
         name: availability.name,
         ...servicePolicy(availability.name, scheduledDate),
       };
+      const isBaptism = policy.name.toLowerCase().includes('baptism');
+      if (isBaptism && !['Private', 'Common'].includes(details.baptismType)) {
+        return res.status(400).json({ message: 'Please choose Private or Common Baptism.' });
+      }
       const fieldResult = await postgresPool.query(`
         SELECT "FieldKey", "Label", "FieldType", "IsRequired", "IsActive"
         FROM "public"."ServiceFieldDefinition"
@@ -1797,13 +1825,14 @@ app.post('/api/service-requests', (req, res, next) => {
       if (policy.quota && availability.bookings.filter(item => item.date === date).length >= policy.quota) {
         return res.status(409).json({ message: `${policy.quotaLabel} bookings are limited to ${policy.quota} per day.` });
       }
-      if (availability.bookings.some(item => item.date === date && item.time === time)) {
+      if (!isBaptism && availability.bookings.some(item => item.date === date && item.time === time)) {
         return res.status(409).json({ message: 'That appointment slot is already booked.' });
       }
 
       const verificationToken = randomUUID().replace(/-/g, '');
       const requestId = await createPostgresServiceBooking(postgresPool, {
         serviceId: numericServiceId,
+        serviceName: policy.name,
         scheduledDate,
         scheduledTime,
         notes: notes || null,
@@ -1819,13 +1848,8 @@ app.post('/api/service-requests', (req, res, next) => {
             .slice(0, 255) || 'document',
         })),
         verificationToken,
+        details,
       });
-
-      try {
-        await savePostgresSacramentDetails(postgresPool, policy.name, requestId, details);
-      } catch (error) {
-        logError(error, { context: 'saveSacramentDetails', requestId, serviceId: numericServiceId });
-      }
 
       const verificationLink = `${req.protocol}://${req.get('host')}/api/service-requests/verify?token=${verificationToken}`;
       const { subject, html } = serviceBookingEmail({
@@ -1986,6 +2010,9 @@ app.post('/api/service-requests', (req, res, next) => {
 
     res.json({ requestId, status: 'PendingVerification', verificationLink });
   } catch (error) {
+    if (error instanceof ServiceBookingConflictError) {
+      return res.status(409).json({ message: error.message });
+    }
     if (postgresServicesEnabled && error?.code === '23505'
       && error?.constraint === 'UX_ServiceRequest_ActiveSlot') {
       return res.status(409).json({ message: 'That appointment slot is already booked.' });
@@ -4128,6 +4155,7 @@ app.get('/api/admin/operations/mass-intentions', requireAdmin, requireRole(['Par
 app.post('/api/admin/operations/mass-intentions', requireAdmin, requireRole(['ParishPriest', 'Secretary', 'Staff']), async (req, res) => {
   const { date, time, offering, requestedBy, intentionText } = req.body || {};
   if (!date || !time || !requestedBy || !intentionText) return res.status(400).json({ message: 'Mass intention date, time, requester, and intention are required.' });
+  if (!isMassIntentionSlot(time)) return res.status(400).json({ message: 'Mass intention time must be 9:00 AM or 10:00 AM.' });
   try {
     if (postgresOperationsEnabled) {
       const postgresPool = getPostgresPool();

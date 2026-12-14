@@ -23,7 +23,7 @@ The application is in [`parishweb`](./parishweb/). It has a React/Vite frontend 
 Install:
 
 - Git
-- Node.js LTS supported by Vite 8 (Node 22 LTS is recommended) and npm
+- Node.js 26 and npm (the project enforces Node 26 through its package configuration)
 - SQL Server 2022 Developer or Express (or newer), plus SQL Server Management Studio (SSMS) or another SQL client
 
 You need a SQL Server instance available to the API. The schema export used for the baseline was generated from SQL Server 2022. For the simplest local setup, enable SQL Server authentication and create a development database login with permission to use the parish database.

@@ -2,14 +2,16 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   createPostgresServiceBooking,
   createPostgresServiceVerificationToken,
-  savePostgresSacramentDetails,
   verifyPostgresServiceBookingToken,
 } from './postgres-service-booking.js';
 
 function createPool() {
   const statements: Array<{ sql: string; values?: unknown[] }> = [];
   const client = {
-    query: vi.fn(async (sql: string, values?: unknown[]) => {
+    query: vi.fn(async (
+      sql: string,
+      values?: unknown[],
+    ): Promise<{ rows: Array<Record<string, unknown>>; rowCount: number }> => {
       statements.push({ sql, values });
       if (sql.includes('FROM "public"."Parishioners"')) return { rows: [], rowCount: 0 };
       if (sql.includes('INSERT INTO "public"."Parishioners"')) return { rows: [{ id: 11 }], rowCount: 1 };
@@ -35,6 +37,7 @@ describe('PostgreSQL service booking repository', () => {
 
     await expect(createPostgresServiceBooking(pool, {
       serviceId: 3,
+      serviceName: 'Baptism',
       scheduledDate: '2026-11-15',
       scheduledTime: '10:00',
       notes: null,
@@ -53,12 +56,12 @@ describe('PostgreSQL service booking repository', () => {
         },
       }],
       verificationToken: 'secure-token',
+      details: {
+        baptismType: 'Common',
+        childFirstName: 'Sample',
+        unknownField: 'kept',
+      },
     })).resolves.toBe(27);
-
-    await savePostgresSacramentDetails(pool, 'Baptism', 27, {
-      childFirstName: 'Sample',
-      unknownField: 'kept',
-    });
 
     expect(statements.some(({ sql, values }) =>
       sql.includes('INSERT INTO "public"."ServiceRequestDocument"')
@@ -66,12 +69,53 @@ describe('PostgreSQL service booking repository', () => {
     expect(statements.some(({ sql, values }) =>
       sql.includes('INSERT INTO "public"."BaptismRequestDetail"')
       && values?.includes('Sample')
-      && values?.includes(JSON.stringify({ unknownField: 'kept' })))).toBe(true);
+      && values?.includes(JSON.stringify({
+        baptismType: 'Common',
+        unknownField: 'kept',
+      })))).toBe(true);
     expect(statements.some(({ sql, values }) =>
       sql.includes('INSERT INTO "public"."VerificationTokens"')
       && values?.includes('secure-token'))).toBe(true);
     expect(client.query).toHaveBeenCalledWith('COMMIT');
     expect(client.release).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a Common Baptism when three bookings already exist', async () => {
+    const { pool, client } = createPool();
+    client.query.mockImplementation(async (sql: string) => {
+      if (sql.includes('pg_advisory_xact_lock')) return { rows: [], rowCount: 0 };
+      if (sql.includes('LEFT JOIN "public"."BaptismRequestDetail"')) {
+        return {
+          rows: [
+            { baptismType: 'Common' },
+            { baptismType: 'Common' },
+            { baptismType: 'Common' },
+          ],
+          rowCount: 3,
+        };
+      }
+      if (sql.includes('FROM "public"."Parishioners"')) return { rows: [{ id: 11 }], rowCount: 1 };
+      return { rows: [], rowCount: 0 };
+    });
+
+    await expect(createPostgresServiceBooking(pool, {
+      serviceId: 3,
+      serviceName: 'Baptism',
+      scheduledDate: '2026-11-15',
+      scheduledTime: '10:00',
+      notes: null,
+      firstName: 'Test',
+      lastName: 'Parishioner',
+      email: 'test@example.com',
+      mobileNumber: null,
+      address: null,
+      documents: [],
+      verificationToken: 'secure-token',
+      details: { baptismType: 'Common' },
+    })).rejects.toThrow('Baptism slot is unavailable');
+
+    expect(client.query).toHaveBeenCalledWith('ROLLBACK');
+    expect(client.query).not.toHaveBeenCalledWith('COMMIT');
   });
 
   it('rolls back all booking writes when the request insert fails', async () => {

@@ -204,7 +204,7 @@ export default function ServicePage(): React.JSX.Element {
       });
   }, [active]);
 
-  const loadSlots = useCallback((serviceSlug: string) => {
+  const loadSlots = useCallback((serviceSlug: string, baptismType = '') => {
     if (serviceSlug === 'certificate') {
       setSlots([]);
       setSlotsLoading(false);
@@ -214,7 +214,11 @@ export default function ServicePage(): React.JSX.Element {
     const service = services.find(s => s.id === serviceSlug);
     const dbId = service?.dbId;
     if (!dbId) { setSlots([]); setSlotsLoading(false); return; }
-    fetch(`${API_URL}/api/services/${dbId}/slots`)
+    const isBaptism = service?.name.toLowerCase().includes('baptism');
+    const query = isBaptism && baptismType
+      ? `?baptismType=${encodeURIComponent(baptismType)}`
+      : '';
+    fetch(`${API_URL}/api/services/${dbId}/slots${query}`)
       .then(response => response.ok ? response.json() : Promise.reject())
       .then((data: unknown) => {
         const raw = data as { slots?: unknown } | null;
@@ -246,13 +250,16 @@ export default function ServicePage(): React.JSX.Element {
 
   useEffect(() => {
     if (!bookingServiceId) return;
+    const baptismType = bookingService?.name.toLowerCase().includes('baptism')
+      ? fieldValues.baptismType || ''
+      : '';
     const t = window.setTimeout(() => {
       setSelectedSlot('');
       setSelectedDate('');
-      loadSlots(bookingServiceId);
+      loadSlots(bookingServiceId, baptismType);
     }, 0);
     return () => window.clearTimeout(t);
-  }, [bookingServiceId, loadSlots]);
+  }, [bookingService?.name, bookingServiceId, fieldValues.baptismType, loadSlots]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -800,6 +807,27 @@ export default function ServicePage(): React.JSX.Element {
                   </div>
                 </label>
 
+                {bookingService?.name.toLowerCase().includes('baptism') && (
+                  <label>
+                    <span className="label-text">Baptism type</span>
+                    <div className="field-wrap">
+                      <select
+                        className="form-select"
+                        value={fieldValues.baptismType || ''}
+                        onChange={event => setFieldValues(previous => ({
+                          ...previous,
+                          baptismType: event.target.value,
+                        }))}
+                        required
+                      >
+                        <option value="">Select…</option>
+                        <option value="Private">Private</option>
+                        <option value="Common">Common</option>
+                      </select>
+                    </div>
+                  </label>
+                )}
+
                 <div className="form-row">
                   <label>
                     <span className="label-text">First name</span>
@@ -840,7 +868,7 @@ export default function ServicePage(): React.JSX.Element {
                 {fieldDefs.length > 0 ? (
                   <div className="sacrament-fields">
                     <h4>{bookingService?.name} details</h4>
-                    {fieldDefs.map(field => (
+                    {fieldDefs.filter(field => field.key !== 'baptismType').map(field => (
                       <label key={field.key}>
                         <span className="label-text">
                           {field.label}

@@ -46,4 +46,40 @@ describe('PostgreSQL service availability repository', () => {
       blocks: [],
     });
   });
+
+  it('loads Baptism booking modes for capacity checks', async () => {
+    const pool = {
+      query: vi.fn()
+        .mockResolvedValueOnce({ rows: [{ name: 'Baptism' }] })
+        .mockResolvedValueOnce({
+          rows: [
+            {
+              date: '2026-11-10',
+              time: '09:00',
+              baptismType: 'Common',
+              total: '2',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({ rows: [] }),
+    };
+
+    await expect(getPostgresServiceAvailability(pool, 1)).resolves.toEqual({
+      name: 'Baptism',
+      bookings: [
+        {
+          date: '2026-11-10',
+          time: '09:00',
+          baptismType: 'Common',
+          total: 2,
+        },
+      ],
+      blocks: [],
+    });
+    expect(pool.query).toHaveBeenNthCalledWith(
+      2,
+      expect.stringContaining('"ExtraFieldsJson"'),
+      [1],
+    );
+  });
 });

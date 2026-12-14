@@ -1,92 +1,93 @@
-# Implementation Plan: Parish Deployment Readiness
+# Implementation Plan: Baptism Capacity and Mass Intention Slots
 
 ## Overview
 
-Address the deployment blockers found in the parish website audit. Keep the
-frontend on Vercel and run the Express API on the existing Render service.
-Use the existing SQL Server and Azure Blob Storage services with production
-secrets configured outside the repository. Update the README so its deployment
-guidance reflects Render; external hosting setup and credential rotation
-require the owner's access.
+Add a required Baptism type choice (`Private` or `Common`) to the public
+booking flow. Private Baptism allows one booking per date/time. Common Baptism
+allows three bookings per date/time. Private and Common are mutually exclusive
+at the same date/time. Add a constrained Mass Intention time-slot chooser with
+`9:00 AM` and `10:00 AM` options, and validate those slots on the API.
 
 ## Architecture Decisions
 
-- Keep the React/Vite frontend and Express API as separate deployments, as
-  implied by the existing Vercel static-site config and `server.js` entry point.
-- Use Render as the persistent Node.js host for Express because the app runs
-  scheduled jobs and connects to SQL Server.
-- Use the existing SQL Server and Azure Blob Storage in production. Do not
-  store credentials in source files or commit them.
-- Require validated SQL Server certificates in production; retain the
-  existing development behavior where appropriate.
-- Preserve the existing `/health` endpoint and add a distinct readiness check
-  that reports whether the database is available.
+- Use Postgres/Supabase as the production source of truth. Keep the existing
+  SQL Server fallback unchanged unless a focused compatibility issue appears.
+- Store the Baptism type in the existing `BaptismRequestDetail.ExtraFieldsJson`
+  as `baptismType`. Do not add a new database column.
+- Add `baptismType` as a required `select` service-field definition with
+  `Private` and `Common` options. Keep the field definition editable through
+  the existing service-field mechanism.
+- Treat Baptism modes as mutually exclusive at one date/time:
+  - A Private booking occupies the only slot at that date/time.
+  - A Common booking may occupy up to three slots at that date/time.
+  - Once a mode is present, the other mode is unavailable for that date/time.
+- Enforce capacity inside the Postgres booking transaction so concurrent
+  requests cannot exceed three Common bookings or create a mixed-mode time.
+  Use a transaction-scoped Postgres lock keyed by service/date/time.
+- Keep existing bookings without `baptismType` compatible by treating them as
+  `Private` for capacity calculations.
+- Define the two Mass Intention slots in shared server rules so the frontend
+  and API use the same values: `09:00` and `10:00`.
 
 ## Task List
 
-### Phase 1: Production API safety and health
+### Phase 1: Rules and data contract
 
-- [x] Task 1: Make production SQL certificate validation configurable and
-  secure. Keep API startup using the same validated SQL configuration used by
-  development; add or update focused tests if the configuration can be
-  isolated. Verify the build and tests. **Done.**
-- [x] Task 2: Add a database-aware readiness endpoint and document its use.
-  It must not report ready while the pool is unavailable. Test both available
-  and unavailable database states without exposing internals. **Done.**
+- [x] Task 1: Add shared business rules and focused tests for Baptism capacity
+  and Mass Intention slot validation.
+- [x] Task 2: Add the Baptism type field to the Supabase migration/seed
+  contract, with required `Private`/`Common` options.
 
-### Checkpoint: API safety
+### Checkpoint: Contract ready
 
-- [ ] Focused tests pass; build and lint pass.
-- [ ] Health and readiness behavior are documented accurately.
+- [x] Rule tests pass for Private, Common, mode exclusivity, and invalid slots.
+- [x] Fresh and existing Supabase setups can resolve `baptismType`.
 
-### Phase 2: Frontend/API deployment wiring
+### Phase 2: Server enforcement
 
-- [x] Task 3: Update deployment configuration and README guidance for a
-  Vercel frontend plus the existing Render Express API. Ensure production API
-  calls use the configured public API URL, not localhost, and define the
-  required production environment variables without real secrets. **Done.**
-- [x] Task 4: Document production upload requirements. Require durable Azure
-  Blob Storage in production or clearly prevent ephemeral local disk from
-  being mistaken for persistent upload storage. **Done.**
-- [x] Task 5: Replace outdated claims in `deployment-readiness.html` with the
-  verified current state and a practical deployment checklist. **Done.**
+- [x] Task 3: Extend Postgres availability and booking creation so Baptism
+  capacity is calculated from `baptismType`, enforced atomically, and
+  returned in the availability response.
+- [x] Task 4: Validate Mass Intention requests against the two shared time
+  slots while preserving existing duplicate checks.
 
-### Checkpoint: Deployment wiring
+### Checkpoint: Server behavior
 
-- [x] Production frontend build points to the configured API origin.
-- [x] API CORS and the documented frontend origin agree.
-- [x] No production secret is added to tracked files.
+- [x] Availability correctly marks Private/Common date-times.
+- [x] Concurrent Common requests cannot exceed three.
+- [x] Mixed Private/Common requests at the same date-time are rejected.
+- [x] Mass Intention API rejects values outside `09:00`/`10:00`.
 
-### Phase 3: Performance and final verification
+### Phase 3: UI and verification
 
-- [x] Task 6: Reduce the initial JavaScript bundle by lazy-loading suitable
-  routes, with behavior preserved and tests/build verified. **Done.**
-- [x] Task 7: Run the full test, lint, and production build checks; inspect the
-  final diff and report any remaining external setup steps.
+- [x] Task 5: Update the public booking UI to select Baptism type before
+  choosing a date/time and reload availability when the type changes.
+- [x] Task 6: Replace the Mass Intention free-form time input with a
+  `9:00 AM`/`10:00 AM` slot selector.
+- [x] Task 7: Add focused UI/API tests, run targeted tests, lint, and build.
 
 ### Checkpoint: Complete
 
-- [x] Tests, lint, and build pass.
-- [x] Deployment docs describe the actual architecture and required settings.
-- [x] No cloud deployment, database migration, or credential rotation is
-  claimed complete unless verified with the owner's infrastructure access.
+- [x] Public Baptism flow submits and persists `baptismType`.
+- [x] Private/Common availability and capacity behavior is visible and
+  enforced.
+- [x] Mass Intention flow only submits one of the two allowed slots.
+- [x] Full tests and production build pass.
+- [x] Changed files pass ESLint.
+- [ ] Full repository lint remains blocked by a pre-existing unused `_args`
+  in `src/auth/postgres-admin-bootstrap.test.ts`.
 
-## External Actions and Risks
+## Risks and Mitigations
 
-| Risk or action | Impact | Mitigation |
+| Risk | Impact | Mitigation |
 | --- | --- | --- |
-| The Azure storage key shown in the shared IDE/chat context may be exposed. | Someone with the key could access the storage account. | The owner must rotate/revoke it in Azure and update the host's secret store. Never put the replacement in chat or Git. |
-| Public frontend/API domains are not yet known. | API URL and CORS origin depend on them. | Use clearly marked placeholders until the public origins are provided. |
-| SQL Server must be reachable securely from the API host. | The app cannot serve database-backed requests otherwise. | Confirm the production SQL host, firewall/network access, database name, login, and certificate chain outside this repository. |
-| The app runs scheduled jobs in its API process. | Serverless or multi-replica deployment may run duplicate jobs. | Use a persistent single API instance initially, or move scheduled jobs to a single dedicated worker before scaling replicas. |
-| The calendar-related chunk remains about 260 KB before compression. | Staff calendar pages still need a larger download. | Keep it out of the initial page load and recheck bundle sizes when the calendar changes. |
+| Existing Baptism bookings have no `baptismType` | Capacity calculation could misclassify old records. | Treat missing values as `Private` for backward compatibility. |
+| Concurrent Common requests race past the limit | More than three bookings could be created. | Perform the count and insert in one transaction with a keyed Postgres lock. |
+| Availability and create-time rules drift | UI may show a slot that API rejects. | Share pure rules and use the same rule in availability and booking creation. |
+| The type field is added to the database but not the seed | Fresh environments may miss the field. | Update both the Supabase migration and `seed-service-catalog.sql`. |
+| Mass Intention slot list changes later | Hard-coded UI/API values can drift. | Export the allowed slots from shared server rules and consume them in both paths. |
 
 ## Open Questions
 
-- What are the public frontend and API origins? If they are not ready, should
-  deployment docs use placeholders?
-- Will the deployed API use the currently intended SQL Server and Azure
-  Storage accounts, with credentials configured directly in the host's secret
-  manager?
-- Credential rotation must be performed by the owner in Azure; do not share
-  the replacement key in chat.
+- None for the confirmed behavior. Private/Common are mutually exclusive at a
+  date/time; Common allows three appointments per time.

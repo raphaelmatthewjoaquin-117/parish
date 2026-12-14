@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { ALLOWED_REQUEST_STATUSES, normalizeBlockedSlotInput, officeHourSlotTimes, shouldDeleteServiceRequestDocuments } from '../server-rules.js'
+import {
+  ALLOWED_REQUEST_STATUSES,
+  baptismSlotStatus,
+  isMassIntentionSlot,
+  normalizeBlockedSlotInput,
+  officeHourSlotTimes,
+  shouldDeleteServiceRequestDocuments,
+} from '../server-rules.js'
 
 describe('officeHourSlotTimes', () => {
   it('returns hourly appointment starts from 9 AM through 4 PM Tuesday to Saturday', () => {
@@ -57,5 +64,58 @@ describe('officeHourSlotTimes', () => {
   it('returns no appointment times on Mondays or invalid dates', () => {
     expect(officeHourSlotTimes('2026-11-02')).toEqual([])
     expect(officeHourSlotTimes('not-a-date')).toEqual([])
+  })
+
+  describe('Baptism slot capacity', () => {
+    it('allows one Private booking and rejects a second Private booking', () => {
+      expect(baptismSlotStatus('Private', [])).toEqual({ available: true, reason: null })
+      expect(baptismSlotStatus('Private', ['Private'])).toEqual({
+        available: false,
+        reason: 'capacity',
+      })
+    })
+
+    it('allows three Common bookings and rejects a fourth', () => {
+      expect(baptismSlotStatus('Common', ['Common', 'Common'])).toEqual({
+        available: true,
+        reason: null,
+      })
+      expect(baptismSlotStatus('Common', ['Common', 'Common', 'Common'])).toEqual({
+        available: false,
+        reason: 'capacity',
+      })
+    })
+
+    it('keeps Private and Common mutually exclusive at the same date-time', () => {
+      expect(baptismSlotStatus('Common', ['Private'])).toEqual({
+        available: false,
+        reason: 'mode',
+      })
+      expect(baptismSlotStatus('Private', ['Common'])).toEqual({
+        available: false,
+        reason: 'mode',
+      })
+    })
+
+    it('treats missing Baptism types as legacy Private bookings', () => {
+      expect(baptismSlotStatus('Private', [undefined])).toEqual({
+        available: false,
+        reason: 'capacity',
+      })
+      expect(baptismSlotStatus('Common', [undefined])).toEqual({
+        available: false,
+        reason: 'mode',
+      })
+    })
+  })
+
+  describe('Mass Intention slots', () => {
+    it('accepts only 9:00 AM and 10:00 AM', () => {
+      expect(isMassIntentionSlot('09:00')).toBe(true)
+      expect(isMassIntentionSlot('10:00')).toBe(true)
+      expect(isMassIntentionSlot('11:00')).toBe(false)
+      expect(isMassIntentionSlot('9:00')).toBe(false)
+      expect(isMassIntentionSlot('09:00:00')).toBe(false)
+    })
   })
 })
